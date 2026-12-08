@@ -1,10 +1,10 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+import { type CallToolResult, ErrorCode, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { DurableObject } from "cloudflare:workers";
 import { getApp } from "../app";
 import { decrypt, encrypt } from "../crypto/aes";
 import type { Env } from "../env";
-import { type RefreshResult, refreshServerToken } from "../oauth-downstream/refresh";
+import { type RefreshResult, refreshServerToken, usable } from "../oauth-downstream/refresh";
 import type { TokenSet } from "../oauth-downstream/tokens";
 import { sha256Hex } from "../util/encoding";
 import { classify, connectDownstream, type DResult, type FailureBox } from "./downstream";
@@ -24,9 +24,11 @@ export interface ToolList {
  * so every tool call doesn't pay for a new initialize handshake.
  */
 export class ServerDO extends DurableObject<Env> {
-  private conn: { fp: string; client: Client; box: FailureBox } | undefined;
+  private conn: Conn | undefined;
   private refreshing: Promise<RefreshResult> | undefined;
   private lastForcedRefresh = 0;
+  /** Last token this instance handed out. Saves a 1Password read while the Worker's cache catches up. */
+  private lastToken: { key: string; accessToken: string; expiresAt?: number } | undefined;
 
   async listTools(target: Target): Promise<DResult<ToolList>> {
     return this.run(target, async (client) => {
@@ -56,13 +58,22 @@ export class ServerDO extends DurableObject<Env> {
       const now = Date.now();
       const forced = force && now - this.lastForcedRefresh > FORCED_REFRESH_COOLDOWN_MS;
       if (forced) this.lastForcedRefresh = now;
-      this.refreshing = this.doRefresh(group, itemId, forced).finally(() => (this.refreshing = undefined));
+      const key = `${group}:${itemId}`;
+      const last = this.lastToken;
+      if (!forced && last?.key === key && usable(last, now)) return { ok: true, accessToken: last.accessToken, expiresAt: last.expiresAt };
+      this.refreshing = this.doRefresh(group, itemId, forced)
+        .then((r) => {
+          this.lastToken = r.ok ? { key, accessToken: r.accessToken, expiresAt: r.expiresAt } : undefined;
+          return r;
+        })
+        .finally(() => (this.refreshing = undefined));
     }
     return this.refreshing;
   }
 
   /** Called after /connect wrote new tokens: forget anything older. */
   async resetOAuth(): Promise<void> {
+    this.lastToken = undefined;
     await this.ctx.storage.delete(STASH_KEY);
     await this.drop();
   }
@@ -104,23 +115,26 @@ export class ServerDO extends DurableObject<Env> {
 
   private async run<T>(target: Target, fn: (client: Client) => Promise<T>): Promise<DResult<T>> {
     for (let attempt = 0; attempt < 2; attempt++) {
-      let conn: { client: Client; box: FailureBox };
+      const conn = await this.connection(target);
+      let client: Client;
       try {
-        conn = await this.connection(target);
+        client = await conn.ready;
       } catch (e) {
-        const r = classify(e, this.conn?.box ?? {});
-        await this.drop();
-        return r;
+        await this.drop(conn);
+        return classify(e, conn.box);
       }
       conn.box.kind = undefined;
       conn.box.message = undefined;
       try {
-        const value = await fn(conn.client);
+        const value = await fn(client);
         await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
         return { ok: true, value };
       } catch (e) {
         const r = classify(e, conn.box);
-        await this.drop();
+        // A JSON-RPC error from the server (bad arguments, unknown tool) leaves the session
+        // healthy. Closing it would also fail every other call in flight on this server.
+        const sessionAlive = e instanceof McpError && e.code !== ErrorCode.RequestTimeout && e.code !== ErrorCode.ConnectionClosed && !conn.box.kind;
+        if (!sessionAlive) await this.drop(conn);
         if (r.kind === "session" && attempt === 0) continue;
         return r;
       }
@@ -128,18 +142,30 @@ export class ServerDO extends DurableObject<Env> {
     return { ok: false, kind: "session", message: "downstream session could not be re-established" };
   }
 
-  private async connection(target: Target): Promise<{ client: Client; box: FailureBox }> {
+  /** Swaps the connection synchronously, so concurrent first calls share one handshake. */
+  private async connection(target: Target): Promise<Conn> {
     const fp = await sha256Hex(JSON.stringify([target.url, target.headers]));
-    if (this.conn?.fp === fp) return this.conn;
-    await this.drop();
-    const box: FailureBox = {};
-    this.conn = { fp, client: await connectDownstream(target, box), box };
-    return this.conn;
+    let conn = this.conn;
+    if (conn?.fp !== fp) {
+      const old = conn;
+      const box: FailureBox = {};
+      const ready = connectDownstream(target, box);
+      ready.catch(() => undefined);
+      conn = this.conn = { fp, ready, box };
+      if (old) await this.drop(old);
+    }
+    return conn;
   }
 
-  private async drop(): Promise<void> {
-    const c = this.conn;
-    this.conn = undefined;
-    await c?.client.close().catch(() => undefined);
+  private async drop(conn: Conn | undefined = this.conn): Promise<void> {
+    if (!conn) return;
+    if (this.conn === conn) this.conn = undefined;
+    await conn.ready.then((c) => c.close()).catch(() => undefined);
   }
+}
+
+interface Conn {
+  fp: string;
+  ready: Promise<Client>;
+  box: FailureBox;
 }

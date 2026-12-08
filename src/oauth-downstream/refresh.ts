@@ -23,7 +23,7 @@ export interface RefreshDeps {
   now?: () => number;
 }
 
-const usable = (t: { accessToken?: string; expiresAt?: number }, now: number) =>
+export const usable = (t: { accessToken?: string; expiresAt?: number }, now: number) =>
   Boolean(t.accessToken) && (t.expiresAt === undefined || t.expiresAt - now > REFRESH_SKEW_MS);
 
 /**

@@ -59,7 +59,9 @@ export async function discoverAuthServer(serverUrl: string): Promise<AuthServerI
     break;
   }
 
-  const asCandidates = [...wellKnown(issuer, "oauth-authorization-server"), ...wellKnown(issuer, "openid-configuration")];
+  // OpenID Connect Discovery appends the well-known path to the issuer (Entra ID, Keycloak, Okta).
+  const oidcAppended = `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
+  const asCandidates = [...new Set([...wellKnown(issuer, "oauth-authorization-server"), ...wellKnown(issuer, "openid-configuration"), oidcAppended])];
   for (const url of asCandidates) {
     const meta = await fetchJson(url).catch(() => undefined);
     if (!meta || meta.status !== 200) continue;

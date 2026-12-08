@@ -40,12 +40,15 @@ export interface RegistryDeps {
 }
 
 const RETRY_AFTER_ERROR_MS = 5 * 60_000;
+/** With nothing cached, a failing group is retried at most this often (per isolate). */
+const RETRY_EMPTY_MS = 60_000;
 export const snapshotKey = (group: string) => `reg:${group}`;
 export const healthKey = (group: string) => `health:${group}`;
 
 export class Registry {
   private readonly memo = new Map<string, { snap: GroupSnapshot | undefined; at: number }>();
   private readonly inflight = new Map<string, Promise<GroupSnapshot | undefined>>();
+  private readonly failedAt = new Map<string, number>();
   private readonly now: () => number;
   private readonly memoMs: number;
 
@@ -65,7 +68,7 @@ export class Registry {
   async getGroup(group: string, opts: { force?: boolean } = {}): Promise<GroupState> {
     if (!this.deps.clients[group]) throw new Error(`unknown group ${group}`);
     let snap = await this.readSnapshot(group);
-    if (opts.force || this.needsReload(snap)) snap = await this.reload(group, snap);
+    if (opts.force || this.needsReload(group, snap)) snap = await this.reload(group, snap);
     return toState(group, snap);
   }
 
@@ -106,9 +109,11 @@ export class Registry {
     return c;
   }
 
-  private needsReload(snap: GroupSnapshot | undefined): boolean {
-    if (!snap) return true;
+  private needsReload(group: string, snap: GroupSnapshot | undefined): boolean {
     const now = this.now();
+    // Without this, a group with a bad token and no cache would hit 1Password on every request
+    // and use up the hourly budget that the healthy groups share.
+    if (!snap) return now - (this.failedAt.get(group) ?? -Infinity) >= RETRY_EMPTY_MS;
     if (snap.error) return now - snap.attemptAt >= Math.min(this.deps.ttlMs, RETRY_AFTER_ERROR_MS);
     return now - snap.loadedAt >= this.deps.ttlMs;
   }
@@ -148,13 +153,17 @@ export class Registry {
       const snap: GroupSnapshot = { group, loadedAt: now, attemptAt: now, vaults, items };
       await this.writeSnapshot(snap);
       await this.setHealth(group, cached, "ok");
+      this.failedAt.delete(group);
       log("info", "registry.reloaded", { group, vaults: vaults.length, items: items.length, fetched });
       return snap;
     } catch (e) {
       const err = errorInfo(e);
       log("warn", "registry.reload_failed", { group, error: err.message, serving_stale: Boolean(cached) });
       await this.setHealth(group, cached, "degraded");
-      if (!cached) return undefined;
+      if (!cached) {
+        this.failedAt.set(group, now);
+        return undefined;
+      }
       const stale: GroupSnapshot = { ...cached, attemptAt: now, error: err.message };
       await this.writeSnapshot(stale).catch(() => undefined);
       return stale;

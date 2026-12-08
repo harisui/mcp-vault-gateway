@@ -22,7 +22,9 @@ export function assertSafeUrl(value: unknown, what: string): string {
 
 /** Small JSON fetch with a timeout and a size cap. Returns undefined on 404. */
 export async function fetchJson(url: string, init: RequestInit = {}): Promise<{ status: number; body: Record<string, unknown> } | undefined> {
-  const res = await fetch(url, { ...init, headers: { Accept: "application/json", ...(init.headers as Record<string, string>) }, signal: AbortSignal.timeout(10_000) });
+  // POSTs carry client secrets, codes and refresh tokens: never follow a redirect with them.
+  const redirect = (init.method ?? "GET").toUpperCase() === "GET" ? "follow" : "manual";
+  const res = await fetch(url, { ...init, redirect, headers: { Accept: "application/json", ...(init.headers as Record<string, string>) }, signal: AbortSignal.timeout(10_000) });
   if (res.status === 404) return undefined;
   const text = await res.text();
   if (text.length > MAX_BYTES) throw new OAuthFlowError(`response from ${new URL(url).host} is too large`);
