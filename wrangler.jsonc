@@ -22,7 +22,7 @@
     "personal": {
       "name": "mcp-personal-server",
       "vars": {
-        "PUBLIC_URL": "https://mcp-personal-server.<your-subdomain>.workers.dev",
+        "PUBLIC_URL": "https://mcp-personal-server.haris1192317043.workers.dev",
         "ADMIN_EMAILS": "",
         "ACTIVE_KEY_VERSION": "1",
         "CACHE_TTL_SECONDS": "3600",
@@ -40,8 +40,8 @@
         ]
       },
       "kv_namespaces": [
-        { "binding": "OAUTH_KV", "id": "<personal-oauth-kv-id>" },
-        { "binding": "CACHE_KV", "id": "<personal-cache-kv-id>" }
+        { "binding": "OAUTH_KV", "id": "6d276ddc1ee74e2a841312ea9229da2b" },
+        { "binding": "CACHE_KV", "id": "a0cdfd34932144b6b34b0e0b4209abdc" }
       ]
     },
     "client": {
