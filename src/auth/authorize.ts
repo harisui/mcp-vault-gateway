@@ -5,20 +5,20 @@ import { escapeHtml, htmlPage, messagePage, notAuthorizedPage } from "../util/ht
 import { errorInfo, log } from "../util/log";
 import { githubAuthorizeUrl, githubVerifiedEmail } from "./github";
 import { pkceChallenge, pkceVerifier, randomState } from "./pkce";
-import { clearCookie, LOGIN_COOKIE, loginCookie, readLoginState, sessionCookie } from "./session";
+import { clearCookie, LOGIN_COOKIE, type LoginState, loginCookie, readLoginState, sessionCookie } from "./session";
 
 /**
  * Routes:
  *   GET/POST /authorize            MCP client authorization (consent, then GitHub)
- *   GET  /auth/github/callback     GitHub callback for the MCP flow
  *   GET  /login?next=/connect/...  Browser login for the /connect pages
- *   GET  /auth/github/callback/session  GitHub callback for browser login
- * Register `${PUBLIC_URL}/auth/github/callback` as the GitHub OAuth app callback URL; the
- * /session sub-path is allowed by GitHub because it sits under it.
+ *   GET  /auth/github/callback     GitHub callback for both flows
+ * Register `${PUBLIC_URL}/auth/github/callback` as the GitHub app's callback URL. Both flows use
+ * that exact URL, because GitHub Apps (unlike classic OAuth Apps) reject sub-paths of it. The
+ * callback tells the flows apart by `state`: a browser login's state is in the login cookie.
  */
 
 const mcpCallback = (app: App) => `${app.publicUrl}/auth/github/callback`;
-const sessionCallback = (app: App) => `${app.publicUrl}/auth/github/callback/session`;
+const sessionCallback = mcpCallback;
 
 function consentPage(d: ConsentDescription, handle: string, gateway: string): string {
   const name = escapeHtml(d.clientName);
@@ -111,13 +111,15 @@ async function login(req: Request, app: App): Promise<Response> {
   return new Response(null, { status: 302, headers });
 }
 
-async function sessionGithubCallback(req: Request, app: App): Promise<Response> {
-  const url = new URL(req.url);
+/** The pending browser login this callback belongs to, if its state matches the login cookie. */
+async function pendingLogin(req: Request, app: App): Promise<LoginState | undefined> {
   const pending = await readLoginState(req, app.ring);
-  const state = url.searchParams.get("state") ?? "";
-  if (!pending || !(await timingSafeEqualString(state, pending.state))) {
-    return messagePage("Sign-in expired", "This sign-in link expired or was opened in another browser. Please start again.", 400);
-  }
+  const state = new URL(req.url).searchParams.get("state") ?? "";
+  return pending && (await timingSafeEqualString(state, pending.state)) ? pending : undefined;
+}
+
+async function sessionGithubCallback(req: Request, app: App, pending: LoginState): Promise<Response> {
+  const url = new URL(req.url);
   const code = url.searchParams.get("code");
   if (!code) return messagePage("Sign-in cancelled", "GitHub sign-in was cancelled.", 400);
   const email = await githubVerifiedEmail({
@@ -139,9 +141,11 @@ export async function handleAuthRoute(req: Request, app: App, path: string): Pro
   try {
     if (path === "/authorize") return await authorize(req, app);
     if (req.method !== "GET") return undefined;
-    if (path === "/auth/github/callback") return await mcpGithubCallback(req, app);
     if (path === "/login") return await login(req, app);
-    if (path === "/auth/github/callback/session") return await sessionGithubCallback(req, app);
+    if (path === "/auth/github/callback") {
+      const pending = await pendingLogin(req, app);
+      return pending ? await sessionGithubCallback(req, app, pending) : await mcpGithubCallback(req, app);
+    }
     return undefined;
   } catch (e) {
     if (e instanceof AuthorizationError && e.redirectTo) return Response.redirect(e.redirectTo, 302);

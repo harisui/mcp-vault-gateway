@@ -119,7 +119,9 @@ For each Worker:
 - [ ] Authorization callback URL: `https://mcp-personal-server.<your-subdomain>.workers.dev/auth/github/callback`
 - [ ] Generate a client secret and keep the Client ID and secret for step 6.
 
-The same callback also covers `/auth/github/callback/session` (browser login for `/connect`), because GitHub allows sub-paths of the registered callback.
+The same callback URL serves both the Claude connector login and the browser login for `/connect`.
+
+If you create a **GitHub App** instead of a classic OAuth App, also give it the account permission **Email addresses: Read-only**. Without it the gateway cannot read your verified email and the login fails.
 
 Your `workers.dev` subdomain is shown in the Cloudflare dashboard under **Workers & Pages**. If you use a custom domain, use it everywhere instead.
 
