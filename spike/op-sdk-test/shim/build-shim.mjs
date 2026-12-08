@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const corePath = require.resolve("@1password/sdk-core");
@@ -24,7 +25,7 @@ imports["__wbindgen_placeholder__"] = module.exports;
 ${body.replace(/^let imports = \{\};\s*\nimports\['__wbindgen_placeholder__'\] = module\.exports;/m, "")}
 export const { ${[...new Set(names)].filter((n) => !n.startsWith("__wbg") && !n.startsWith("__wbindgen")).join(", ")} } = module.exports;
 `;
-const outDir = new URL("./", import.meta.url).pathname;
+const outDir = fileURLToPath(new URL("./", import.meta.url));
 writeFileSync(join(outDir, "core.mjs"), out);
 copyFileSync(join(dirname(corePath), "core_bg.wasm"), join(outDir, "core_bg.wasm"));
 console.log("shim written:", names.length, "exports");
