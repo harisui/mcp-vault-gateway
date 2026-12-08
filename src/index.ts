@@ -89,7 +89,18 @@ function withoutCors(res: Response): Response {
 
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const path = new URL(req.url).pathname;
+    const url = new URL(req.url);
+    const path = url.pathname;
+
+    // Plain HTTP would carry access keys and tokens unencrypted. Browsers are sent to HTTPS;
+    // anything else is refused, so a mistyped http:// URL in a client fails instead of working.
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    if (url.protocol === "http:" && !local) {
+      if (req.method !== "GET" && req.method !== "HEAD") return plain("HTTPS required", 400);
+      url.protocol = "https:";
+      return new Response(null, { status: 301, headers: { Location: url.toString(), "Cache-Control": "no-store" } });
+    }
+
     if (path === "/health" && req.method === "GET") return health(env);
 
     let publicUrl: string;
