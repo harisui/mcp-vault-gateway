@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "One MCP endpoint per trust zone in front of all your MCP servers, with credentials in 1Password.",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.12"
