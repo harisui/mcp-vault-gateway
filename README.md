@@ -80,6 +80,43 @@ Everything else is blocked, including tools with `readOnlyHint: false`. Tools an
 
 ---
 
+## Adding a server
+
+A server is one item in the vault. Nothing is redeployed.
+
+1. In the vault, create a **Secure Note** (or API Credential) item. The title is only for you.
+2. Add the tag **`mcp`**. Items without it are ignored.
+3. Add the fields. Labels must match; case does not matter.
+
+   Example for a server that takes an API key as a bearer token:
+
+   | Field label | Type | Value |
+   |---|---|---|
+   | `name` | text | `ledger` |
+   | `url` | text | `https://ledger.example.com/mcp` |
+   | `auth_type` | text | `bearer` |
+   | `token` | password | the API key |
+
+   Claude will see this server as `<group>.ledger`, for example `personal.ledger`.
+
+4. Make sure your `_policy` item lets you use it: either `"servers": ["*"]` or a list that includes `ledger`.
+5. Ask Claude to run **`refresh_servers`**. The vault is cached for an hour, so without this a new or edited item can take that long to appear.
+
+By `auth_type`:
+
+| `auth_type` | Extra fields | What the gateway sends |
+|---|---|---|
+| `none` | none | nothing |
+| `bearer` | `token` | `Authorization: Bearer <token>` |
+| `header` | `token`, `header_name` | `<header_name>: <token>` |
+| `oauth` | none if the server supports dynamic client registration, otherwise `client_id` and `client_secret` | a token it obtains when you open `/connect/<group>/<name>` once in a browser, and then keeps refreshed |
+
+Optional on any item: `enabled` (`false` switches the server off) and `blocked_tools` (comma-separated patterns such as `delete_*, drop_*`).
+
+A broken item shows up in `list_servers` as `invalid` with the reason and does not affect the other servers. The full field list and the `_policy` format are in [SETUP.md](SETUP.md#1-1password-vaults-and-service-accounts).
+
+---
+
 ## Encryption
 
 - One 256-bit master key per Worker: `ENCRYPTION_KEY_V1` (`openssl rand -base64 32`). It must be exactly 32 bytes, or the Worker refuses to run.
